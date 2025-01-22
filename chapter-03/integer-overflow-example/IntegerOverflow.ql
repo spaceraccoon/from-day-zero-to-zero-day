@@ -8,34 +8,39 @@
 
 import cpp
 import semmle.code.cpp.rangeanalysis.SimpleRangeAnalysis
-import semmle.code.cpp.dataflow.new.DataFlow
-import DataFlow::PathGraph
+import semmle.code.cpp.dataflow.new.TaintTracking
 
-class MyConfig extends DataFlow::Configuration {
-  MyConfig() { this = "MyConfig" }
+module IntegerOverflowConfig implements DataFlow::ConfigSig {
+    predicate isSource(DataFlow::Node source) {
+        exists(Expr e | e = source.asExpr() |
+            (
+                e instanceof UnaryArithmeticOperation or
+                e instanceof BinaryArithmeticOperation or
+                e instanceof AssignArithmeticOperation
+            ) and
+            convertedExprMightOverflow(e)
+        )
+    }
 
-  override predicate isSource(DataFlow::Node source) {
-    exists(Expr e | e = source.asExpr() |
-      (
-        e instanceof UnaryArithmeticOperation or
-        e instanceof BinaryArithmeticOperation or
-        e instanceof AssignArithmeticOperation
-      ) and
-      convertedExprMightOverflow(e)
-    )
-  }
-
-  override predicate isSink(DataFlow::Node sink) {
-    exists(Expr e, ExprCall ec, MacroInvocation mi | e = sink.asConvertedExpr() |
-      ec = mi.getExpr() and
-      mi.getMacroName() = "REALLOC" and
-      e = ec.getAnArgument() and
-      e.getUnspecifiedType() instanceof IntegralType
-    )
-  }
+    predicate isSink(DataFlow::Node sink) {
+        exists(Expr e, ExprCall ec, MacroInvocation mi | e = sink.asExpr() |
+            ec = mi.getExpr() and
+            mi.getMacroName() = "REALLOC" and
+            e = ec.getAnArgument() and
+            e.getUnspecifiedType() instanceof IntegralType
+        )
+    }
 }
- 
-from MyConfig cfg, DataFlow::PathNode source, DataFlow::PathNode sink
-where cfg.hasFlowPath(source, sink)
-select sink, source, sink, 
-"Potential integer overflow $@ passed to allocation size $@.", source, "source", sink, "sink"
+
+module IntegerOverflowFlow = 
+    TaintTracking::Global<IntegerOverflowConfig>;
+
+import IntegerOverflowFlow::PathGraph
+
+from IntegerOverflowFlow::PathNode source,
+    IntegerOverflowFlow::PathNode sink
+where IntegerOverflowFlow::flowPath(source, sink)
+select sink.getNode(), source, sink,
+    "Potential integer overflow $@ passed to allocation size $@.",
+    source.getNode(), "source",
+    sink, "sink"
